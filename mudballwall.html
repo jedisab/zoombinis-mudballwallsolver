@@ -1,0 +1,860 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mudball Wall Solver</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            margin-top: 20px;
+        }
+        .wall-container {
+            display: flex;
+            flex-direction: row;
+            justify-content: space-between;
+            width: 100%;
+        }
+        .wall {
+            display: grid;
+            grid-template-columns: repeat(5, 50px);
+            grid-gap: 10px;
+            margin: 0 10px;
+        }
+        .cell {
+            width: 50px;
+            height: 50px;
+            background-color: lightgrey;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            position: relative;
+            cursor: pointer;
+        }
+        .target {
+            background-color: black;
+        }
+        .controls {
+            display: flex;
+            flex-direction: row;
+            justify-content: center;
+            margin-bottom: 20px;
+        }
+        .controls > div {
+            margin: 0 10px;
+        }
+        .mudball {
+            height: 50px;
+            width: 50px;
+            margin: auto;
+        }
+        #rulesDisplay {
+            margin-top: 20px;
+        }
+        #rulesDisplay h2 {
+            width: 65px;
+            margin: 0 auto;
+        }
+
+        #rulesDisplay ul {
+            list-style-type: none;
+            padding: 0;
+        }
+
+        #rulesDisplay li {
+            margin: 5px 0;
+            padding: 5px;
+            background-color: #f0f0f0;
+            border-radius: 4px;
+        }
+        .strategy-container {
+            max-width: 600px;
+            margin: 0 auto;
+            background-color: #fff;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);
+        }
+
+        .strategy {
+            margin-bottom: 20px;
+        }
+
+        .strategy-title {
+            font-size: 1.2em;
+            font-weight: bold;
+            color: #2c3e50;
+        }
+
+        .strategy-description {
+            margin-top: 5px;
+            color: #555;
+        }
+
+        .strategy-dropdown {
+            width: 100px;
+            margin: 0 auto;
+        }
+    </style>
+</head>
+<body style="background-color: tan;">
+    <h1>Mudball Wall Solver</h1>
+    <div class="controls">
+        <button id="startPlacement">Place Targets</button>
+        <button id="startShooting" disabled>Start Shooting</button>
+        <button id="resetBoard">Reset</button>
+    </div>
+    <div class="wall-container">
+        <div class="wall" id="wall1"></div>
+        <div class="wall" id="wall2"></div>
+        <div class="wall" id="wall3"></div>
+        <div class="wall" id="wall4"></div>
+        <div class="wall" id="wall5"></div>
+    </div>
+    <div id="instructions" style="padding-top: 10px;">
+        <span id="instructionText">Welcome back. Click the "Place Targets" button to get started.</span>
+        <div id="nextMudball" class="mudball" style="margin-top: 10px; margin-bottom: 10px;"></div> 
+    </div>
+    <div id="rulesDisplay">
+        <h2 id="rulesHeader"></h2>
+        <ul id="rulesList"></ul>
+    </div>
+    <h2>Strategies</h2>
+    <div class="strategy-container">
+        <div class="strategy-dropdown">
+            <select id="dropdown" onchange="updateStrategy()">
+                <option value="safe">Safe</option>
+                <option value="risky">Balanced</option>
+                <option value="veryrisky" selected>Risky</option>
+            </select>
+        </div>
+        <div class="strategy">
+            <div class="strategy-title">Safe</div>
+            <div class="strategy-description">
+                Fire a sequence of five mudballs that will always establish a complete ruleset for the board. Then clear all targets with perfect information. 
+                Guaranteed to win with 3 mudballs to spare.
+                Outcome range: -3
+            </div>
+        </div>
+
+        <div class="strategy">
+            <div class="strategy-title">Balanced</div>
+            <div class="strategy-description">
+                Fire a truncated sequence of four mudballs to establish a partial ruleset for the board. Then fire at targets solved to within two possibilities. The aim is to
+                establish the remaining rules while simultaneously clearing targets. In order to perform better than the safe strategy, three cointoss guesses must hit their targets,
+                winning with 4 mudballs to spare. If all guesses miss, this strategy is still guaranteed to win with one mudball to spare.
+                Outcome range: -4 to -1
+            </div>
+        </div>
+
+        <div class="strategy">
+            <div class="strategy-title">Risky</div>
+            <div class="strategy-description">
+                Fire only three mudballs to establish a skeleton ruleset for the board. Then fire at targets solved to within three or four possibilities.
+                This strategy is very high variance; it requires six guesses, which means unlike the other
+                two strategies, this one can actually lose outright. The upside is that in an equally rare case, it can hit all six times and win with 5 mudballs to spare.
+                Outcome range: -5 to +1
+            </div>
+        </div>
+
+        <div class="strategy">
+            <div class="strategy-description">
+                In all strategies, outcomes are improved if a probing mudball coincidentally clears a target. This benefits the safe strategy the most, as it fires
+                the most probes. This solidifies the safe strategy as the clear top performer on average.
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const walls = [
+            document.getElementById('wall1'),
+            document.getElementById('wall2'),
+            document.getElementById('wall3'),
+            document.getElementById('wall4'),
+            document.getElementById('wall5')
+        ];
+        const rows = 5;
+        const cols = 5;
+        let placingTargets = false;
+        let targetsPlaced = 0;
+        let mudballsFired = 0;
+        let rulesLearned = 0;
+        let selectedStrategy = "veryrisky";
+        const targets = [];
+        const placedMudballs = [];
+        let currentMudball = null;
+
+        const colors = ['yellow', 'blue', 'green', 'red', 'pink'];
+        const shapes = ['circle', 'square', 'triangle', 'star', 'diamond'];
+        const shapeColors = ['yellow', 'blue', 'green', 'red', 'pink'];
+
+        let array = [0, 1, 2, 3, 4];
+        for (let i = array.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [array[i], array[j]] = [array[j], array[i]];
+        }
+        let scramble = array;
+        let presetMudballs = [
+            { color: colors[scramble[0]], shape: shapes[scramble[0]], shapeColor: shapeColors[scramble[0]]},
+            { color: colors[scramble[0]], shape: shapes[scramble[1]], shapeColor: shapeColors[scramble[1]]},
+            { color: colors[scramble[1]], shape: shapes[scramble[0]], shapeColor: shapeColors[scramble[1]]}
+        ];
+
+        const rules = {
+            color: { attribute: null, indices: {}, dependent: null, shifted: null, shiftby: null },
+            shape: { attribute: null, indices: {}, dependent: null, shifted: null, shiftby: null },
+            shapeColor: { attribute: null, indices: {}, dependent: null, shifted: null, shiftby: null }
+        };
+
+        document.getElementById('startPlacement').addEventListener('click', () => {
+            placingTargets = true;
+            targetsPlaced = 0;
+            targets.length = 0;
+            document.getElementById('instructionText').textContent = 'Click on the grid to place 8 targets.';
+            document.getElementById('startShooting').disabled = true;
+        });
+
+        document.getElementById('startShooting').addEventListener('click', () => {
+            placingTargets = false;
+            document.getElementById('instructionText').textContent = 'Shooting mode: Follow the instructions to shoot mudballs and record their landing positions.';
+            suggestNextMudball();
+            renderRules();
+        });
+
+        document.getElementById('resetBoard').addEventListener('click', resetBoard);
+
+        function resetBoard() {
+            // Clear the targets and placed mudballs arrays
+            targets.length = 0;
+            placedMudballs.length = 0;
+
+            // Clear the target and mudball classes from all cells
+            document.querySelectorAll('.cell').forEach(cell => {
+                cell.classList.remove('target');
+                cell.innerHTML = '';
+            });
+
+            // Reset state variables and UI elements
+            targetsPlaced = 0;
+            mudballsFired = 0;
+            rulesLearned = 0;
+            currentMudball = null;
+            document.getElementById('nextMudball').innerHTML = '';
+
+            let array = [0, 1, 2, 3, 4];
+            for (let i = array.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [array[i], array[j]] = [array[j], array[i]];
+            }
+            let scramble = array;
+            presetMudballs = [
+                { color: colors[scramble[0]], shape: shapes[scramble[0]], shapeColor: shapeColors[scramble[0]]},
+                { color: colors[scramble[0]], shape: shapes[scramble[1]], shapeColor: shapeColors[scramble[1]]},
+                { color: colors[scramble[1]], shape: shapes[scramble[0]], shapeColor: shapeColors[scramble[1]]}
+            ];
+
+            ['color', 'shape', 'shapeColor'].forEach(attribute => {
+                rules[attribute].attribute = null;
+                rules[attribute].indices = {};
+                rules[attribute].shifted = false;
+                rules[attribute].dependent = false;
+                rules[attribute].shiftby = null;
+            });
+            renderRules();
+            placingTargets = true;
+            document.getElementById('instructionText').textContent = 'Click on the grid to place 8 targets.';
+            document.getElementById('startShooting').disabled = true;
+        }
+
+        function renderRules() {
+            const rulesList = document.getElementById('rulesList');
+            rulesList.innerHTML = ''; // Clear existing content
+            document.getElementById('rulesHeader').textContent = 'Rules';
+            const { shiftedAttribute, dependentAttribute, independentAttribute } = findShiftedAndDependentAttributes();
+
+            const attributes = ['color', 'shape', 'shapeColor'];
+
+            attributes.forEach(attribute => {
+                const rule = rules[attribute];
+                let ruleText = `${attribute.charAt(0).toUpperCase() + attribute.slice(1)} >> `;
+
+                if (rule.attribute) {
+                    ruleText += `${rule.attribute}`;
+
+                    const indexMapping = Object.entries(rule.indices)
+                        .sort(([, indexA], [, indexB]) => indexA - indexB)
+                        .map(([key, value]) => `${key}: ${value}`)
+                        .join(', ');
+
+                    if (indexMapping) {
+                        ruleText += ` [${indexMapping}]`;
+                    }
+
+                    if (rule.shifted) {
+                        ruleText += ` (shifted by ${rule.shiftby} per ${rules[dependentAttribute].attribute})`;
+                    }
+                } else {
+                    ruleText += 'not yet determined';
+                }
+
+                const listItem = document.createElement('li');
+                listItem.textContent = ruleText;
+                rulesList.appendChild(listItem);
+            });
+        }
+
+        function updateStrategy() {
+            const dropdown = document.getElementById('dropdown');
+            selectedStrategy = dropdown.value;
+            suggestNextMudball();
+        }
+
+        walls.forEach((wall, wallIndex) => {
+            for (let rowIndex = 0; rowIndex < rows; rowIndex++) {
+                for (let colIndex = 0; colIndex < cols; colIndex++) {
+                    const cell = document.createElement('div');
+                    cell.classList.add('cell');
+                    cell.dataset.wall = wallIndex;
+                    cell.dataset.row = rowIndex;
+                    cell.dataset.col = colIndex;
+                    cell.addEventListener('click', () => {
+                        if (placingTargets && targetsPlaced < 8) {
+                            cell.classList.add('target');
+                            targets.push({
+                                wall: wallIndex,
+                                row: rowIndex,
+                                col: colIndex
+                            });
+                            targetsPlaced++;
+                            if (targetsPlaced === 8) {
+                                placingTargets = false;
+                                document.getElementById('instructionText').textContent = 'Targets placed. Ready to start shooting.';
+                                document.getElementById('startShooting').disabled = false;
+                            }
+                        } else if (!placingTargets && currentMudball) {
+                            mudballsFired++;
+                            recordMudballLanding(cell, wallIndex, rowIndex, colIndex);
+                            suggestNextMudball();
+                        }
+                    });
+                    wall.appendChild(cell);
+                }
+            }
+        });
+
+        function suggestNextMudball() {
+            const nextMudball = getNextMudball();
+            currentMudball = nextMudball;
+            if (currentMudball) {
+                document.getElementById('instructionText').textContent = `Fire a ${currentMudball.type} mudball with color: ${currentMudball.color}, shape: ${currentMudball.shape}, shape color: ${currentMudball.shapeColor}. Click on the grid where it landed.`;
+                drawMudball(nextMudball);
+            }
+        }
+
+        function getNextMudball() {
+            const clearMudballs = getClearMudballs();
+            if (clearMudballs.length > 0) {
+                return { type: "100% chance", color: clearMudballs[0].color, shape: clearMudballs[0].shape, shapeColor: clearMudballs[0].shapeColor };
+            }
+
+            const guessMudballs = getGuessMudballs();
+            if (guessMudballs.length > 0 && (selectedStrategy === 'risky' || selectedStrategy === 'veryrisky')) {
+                return { type: "50% chance", color: guessMudballs[0].color, shape: guessMudballs[0].shape, shapeColor: guessMudballs[0].shapeColor };
+            }
+
+            const longMudballs = getLongMudballs();
+            if (longMudballs.length > 0 && selectedStrategy === 'veryrisky') {
+                return { type: "33% chance", color: longMudballs[0].color, shape: longMudballs[0].shape, shapeColor: longMudballs[0].shapeColor };
+            }
+
+            const longerMudballs = getLongerMudballs();
+            if (longerMudballs.length > 0 && selectedStrategy === 'veryrisky') {
+                return { type: "25% chance", color: longerMudballs[0].color, shape: longerMudballs[0].shape, shapeColor: longerMudballs[0].shapeColor };
+            }
+
+            const testMudballs = getTestMudballs();
+            if (testMudballs.length > 0 && targetsPlaced > 0 && !placingTargets) {
+                return { type: "probing", color: testMudballs[0].color, shape: testMudballs[0].shape, shapeColor: testMudballs[0].shapeColor };
+            }
+
+            if (placedMudballs.length === 3 && rulesLearned < 3) {
+                return { type: "bad luck rule conflict resolution", color: placedMudballs[0].color, shape: placedMudballs[1].shape, shapeColor: placedMudballs[0].shapeColor };
+            }
+
+            if (targetsPlaced > 0 && !placingTargets) {
+                return { type: "probing", color: getUntestedAttributeValue('color'), shape: getUntestedAttributeValue('shape'), shapeColor: getUntestedAttributeValue('shapeColor')};
+            }
+
+            if (!placingTargets) {
+                document.getElementById('instructionText').textContent = `All targets cleared with ${16 - mudballsFired} mudball(s) to spare!`;
+                document.getElementById('nextMudball').innerHTML = '';
+            }
+        }
+            
+
+        function getClearMudballs() {
+            const mudballs = [];
+
+            targets.forEach(target => {
+                const { wall, row, col } = target;
+
+                const color = getAttributeValue('color', wall, row, col);
+                const shape = getAttributeValue('shape', wall, row, col);
+                const shapeColor = getAttributeValue('shapeColor', wall, row, col);
+
+                if (color && shape && shapeColor) {
+                    if (!placedMudballs.some(mudball => mudball.color === color && mudball.shape === shape && mudball.shapeColor === shapeColor)) {
+                        mudballs.push({
+                            color: color, 
+                            shape: shape,
+                            shapeColor: shapeColor
+                        });
+                    }
+                }
+            });
+
+            return mudballs;
+        }
+
+        function getGuessMudballs() {
+            const mudballs = [];
+
+            targets.forEach(target => {
+                const { wall, row, col } = target;
+
+                const color = getAttributeValue('color', wall, row, col);
+                const shape = getAttributeValue('shape', wall, row, col);
+                const shapeColor = getAttributeValue('shapeColor', wall, row, col);
+
+                if ((color && shape && !shapeColor && twoUntestedAttributesRemain('shapeColor')) ||
+                    (color && !shape && shapeColor && twoUntestedAttributesRemain('shape')) ||
+                    (!color && shape && shapeColor && twoUntestedAttributesRemain('color'))) {
+                    const mudballColor = color ? color : getUntestedAttributeValue('color');
+                    const mudballShape = shape ? shape : getUntestedAttributeValue('shape');
+                    const mudballShapeColor = shapeColor ? shapeColor : getUntestedAttributeValue('shapeColor');
+                    if (!placedMudballs.some(mudball => mudball.color === mudballColor && mudball.shape === mudballShape && mudball.shapeColor === mudballShapeColor)) {
+                        mudballs.push({
+                            color: mudballColor,
+                            shape: mudballShape,
+                            shapeColor: mudballShapeColor
+                        });
+                    }
+                }
+            });
+
+            return mudballs;
+        }
+
+        function getLongMudballs() {
+            const mudballs = [];
+
+            targets.forEach(target => {
+                const { wall, row, col } = target;
+
+                const color = getAttributeValue('color', wall, row, col);
+                const shape = getAttributeValue('shape', wall, row, col);
+                const shapeColor = getAttributeValue('shapeColor', wall, row, col);
+
+                if ((color && shape && !shapeColor && threeUntestedAttributesRemain('shapeColor')) ||
+                    (color && !shape && shapeColor && threeUntestedAttributesRemain('shape')) ||
+                    (!color && shape && shapeColor && threeUntestedAttributesRemain('color'))) {
+                    const mudballColor = color ? color : getUntestedAttributeValue('color');
+                    const mudballShape = shape ? shape : getUntestedAttributeValue('shape');
+                    const mudballShapeColor = shapeColor ? shapeColor : getUntestedAttributeValue('shapeColor');
+                    if (!placedMudballs.some(mudball => mudball.color === mudballColor && mudball.shape === mudballShape && mudball.shapeColor === mudballShapeColor)) {
+                        mudballs.push({
+                            color: mudballColor,
+                            shape: mudballShape,
+                            shapeColor: mudballShapeColor
+                        });
+                    }
+                }
+            });
+
+            return mudballs;
+        }
+
+        function getLongerMudballs() {
+            const mudballs = [];
+
+            targets.forEach(target => {
+                const { wall, row, col } = target;
+
+                const color = getAttributeValue('color', wall, row, col);
+                const shape = getAttributeValue('shape', wall, row, col);
+                const shapeColor = getAttributeValue('shapeColor', wall, row, col);
+
+                if ((color && !shape && !shapeColor && twoUntestedAttributesRemain('shape') && twoUntestedAttributesRemain('shapeColor')) ||
+                    (!color && !shape && shapeColor && twoUntestedAttributesRemain('color') && twoUntestedAttributesRemain('shape')) ||
+                    (!color && shape && !shapeColor && twoUntestedAttributesRemain('color') && twoUntestedAttributesRemain('shapeColor'))) {
+                    const mudballColor = color ? color : getUntestedAttributeValue('color');
+                    const mudballShape = shape ? shape : getUntestedAttributeValue('shape');
+                    const mudballShapeColor = shapeColor ? shapeColor : getUntestedAttributeValue('shapeColor');
+                    if (!placedMudballs.some(mudball => mudball.color === mudballColor && mudball.shape === mudballShape && mudball.shapeColor === mudballShapeColor)) {
+                        mudballs.push({
+                            color: mudballColor,
+                            shape: mudballShape,
+                            shapeColor: mudballShapeColor
+                        });
+                    }
+                }
+            });
+
+            return mudballs;
+        }
+
+        function getUntestedAttributeValue(attribute) {
+            const allValues = {
+                color: ['yellow', 'blue', 'green', 'red', 'pink'],
+                shape: ['circle', 'square', 'triangle', 'star', 'diamond'],
+                shapeColor: ['yellow', 'blue', 'green', 'red', 'pink']
+            };
+
+            const testedAttributeValues = Object.keys(rules[attribute].indices);
+
+            const untestedValues = allValues[attribute].filter(value => !testedAttributeValues.includes(value));
+
+            return untestedValues[0];
+        }
+
+        function twoUntestedAttributesRemain(attribute) {
+            return Object.keys(rules[attribute].indices).length === 3;
+        }
+
+        function threeUntestedAttributesRemain(attribute) {
+            return Object.keys(rules[attribute].indices).length === 2;
+        }
+
+        function getTestMudballs() {
+            const mudballs = [];
+            for (let i = 0; i < presetMudballs.length; i++) {
+                const { color, shape, shapeColor } = presetMudballs[i];
+                if (!placedMudballs.some(mudball => mudball.color === color && mudball.shape === shape && mudball.shapeColor === shapeColor)) {
+                    mudballs.push({
+                        color: color,
+                        shape: shape,
+                        shapeColor: shapeColor
+                    });
+                }
+            }
+            return mudballs;
+        }
+
+        function getAttributeValue(attribute, wall, row, col) {
+            if (!rules[attribute].shifted) {
+                if (rules[attribute].attribute === 'wall') {
+                    return Object.keys(rules[attribute].indices).find(key => rules[attribute].indices[key] === wall)
+                }
+                if (rules[attribute].attribute === 'row') {
+                    return Object.keys(rules[attribute].indices).find(key => rules[attribute].indices[key] === row)
+                }
+                if (rules[attribute].attribute === 'col') {
+                    return Object.keys(rules[attribute].indices).find(key => rules[attribute].indices[key] === col)
+                }
+            } else {
+                const { shiftedAttribute, dependentAttribute, independentAttribute } = findShiftedAndDependentAttributes();
+                let offset;
+                let dependentCoordinate = rules[dependentAttribute].attribute;
+                if (dependentCoordinate === 'row') offset = row;
+                if (dependentCoordinate === 'col') offset = col;
+                if (dependentCoordinate === 'wall') offset = wall;
+                let shift = offset * rules[attribute].shiftby;
+                if (rules[attribute].attribute === 'wall') {
+                    return Object.keys(rules[attribute].indices).find(key => rules[attribute].indices[key] === modFive(wall - shift))
+                }
+                if (rules[attribute].attribute === 'row') {
+                    return Object.keys(rules[attribute].indices).find(key => rules[attribute].indices[key] === modFive(row - shift))
+                }
+                if (rules[attribute].attribute === 'col') {
+                    return Object.keys(rules[attribute].indices).find(key => rules[attribute].indices[key] === modFive(col - shift))
+                }
+            }
+            return null;
+        }
+
+        function isAttributeTested(attribute, value) {
+            return value in rules[attribute].indices;
+        }
+
+        function getRandomAttribute(attributeList) {
+            return attributeList[Math.floor(Math.random() * attributeList.length)];
+        }
+
+        function updateRules(mudball, wall, row, col) {
+            updateRuleForAttribute('color', mudball.color, wall, row, col);
+            updateRuleForAttribute('shape', mudball.shape, wall, row, col);
+            updateRuleForAttribute('shapeColor', mudball.shapeColor, wall, row, col);
+            // If two attribute-to-coordinate rules have been discovered, infer the third
+            const attributes = ['color', 'shape', 'shapeColor'];
+            const coordinates = ['wall', 'row', 'col'];
+            const confirmedAttributes = attributes.filter(attr => rules[attr].attribute);
+            const unconfirmedAttribute = attributes.find(attr => !rules[attr].attribute);
+            const confirmedCoordinates = confirmedAttributes.map(attr => rules[attr].attribute);
+            const unconfirmedCoordinate = coordinates.find(coord => !confirmedCoordinates.includes(coord));
+
+            if (confirmedAttributes.length === 2 && unconfirmedAttribute && unconfirmedCoordinate) {
+                rulesLearned++;
+                rules[unconfirmedAttribute].attribute = unconfirmedCoordinate;
+                if (!confirmedAttributes[0].shifted && !confirmedAttributes[1].shifted) {
+                    rules[unconfirmedAttribute].shifted = true;
+                    determineAndAssignDependentRule();
+                    rules[unconfirmedAttribute].shiftby = calculateShiftby();
+                    if (rules[unconfirmedAttribute].shiftby) {
+                        const { shiftedAttribute, dependentAttribute, independentAttribute } = findShiftedAndDependentAttributes();
+                        for (const mudball of placedMudballs) {
+                            let offset;
+                            let dependentCoordinate = rules[dependentAttribute].attribute;
+                            if (dependentCoordinate === 'row') offset = mudball.row;
+                            if (dependentCoordinate === 'col') offset = mudball.col;
+                            if (dependentCoordinate === 'wall') offset = mudball.wall;
+                            let shift = offset * rules[unconfirmedAttribute].shiftby;
+                            if (rules[unconfirmedAttribute].attribute === 'wall') {
+                                rules[unconfirmedAttribute].indices[mudball[unconfirmedAttribute]] = modFive(mudball.wall - shift);
+                            } else if (rules[unconfirmedAttribute].attribute === 'row') {
+                                rules[unconfirmedAttribute].indices[mudball[unconfirmedAttribute]] = modFive(mudball.row - shift);
+                            } else if (rules[unconfirmedAttribute].attribute === 'col') {
+                                rules[unconfirmedAttribute].indices[mudball[unconfirmedAttribute]] = modFive(mudball.col - shift);
+                            }
+                        }
+                    }
+                } else {
+                    rules[unconfirmedAttribute].shifted = false;
+                    // Fill in the indices if any known from the placedMudballs
+                    for (const mudball of placedMudballs) {
+                        if (rules[unconfirmedAttribute].attribute === 'wall') {
+                            rules[unconfirmedAttribute].indices[mudball[unconfirmedAttribute]] = mudball.wall;
+                        } else if (rules[unconfirmedAttribute].attribute === 'row') {
+                            rules[unconfirmedAttribute].indices[mudball[unconfirmedAttribute]] = mudball.row;
+                        } else if (rules[unconfirmedAttribute].attribute === 'col') {
+                            rules[unconfirmedAttribute].indices[mudball[unconfirmedAttribute]] = mudball.col;
+                        }
+                    }
+                }
+            }
+            renderRules();
+        }
+
+        function updateRuleForAttribute(attribute, value, wall, row, col) {
+            if (!rules[attribute].attribute) {
+                // Check for confirmation
+                confirmRules(attribute, value, wall, row, col);
+            } else {
+                if (rules[attribute].shifted) {
+                    if (!rules[attribute].shiftby) {
+                        rules[attribute].shiftby = calculateShiftby();
+                    }
+                    if (rules[attribute].shiftby) {
+                        const { shiftedAttribute, dependentAttribute, independentAttribute } = findShiftedAndDependentAttributes();
+                        for (const mudball of placedMudballs) {
+                            let offset;
+                            let dependentCoordinate = rules[dependentAttribute].attribute;
+                            if (dependentCoordinate === 'row') offset = mudball.row;
+                            if (dependentCoordinate === 'col') offset = mudball.col;
+                            if (dependentCoordinate === 'wall') offset = mudball.wall;
+                            let shift = offset * rules[attribute].shiftby;
+                            if (rules[attribute].attribute === 'wall') {
+                                rules[attribute].indices[value] = modFive(mudball.wall - shift);
+                            }
+                            if (rules[attribute].attribute === 'row') {
+                                rules[attribute].indices[value] = modFive(mudball.row - shift);
+                            }
+                            if (rules[attribute].attribute === 'col') {
+                                rules[attribute].indices[value] = modFive(mudball.col - shift);
+                            }
+                        }
+                    }
+                } else {
+                    for (const mudball of placedMudballs) {
+                        if (rules[attribute].attribute === 'wall') {
+                            rules[attribute].indices[mudball[attribute]] = mudball.wall;
+                        }
+                        if (rules[attribute].attribute === 'row') {
+                            rules[attribute].indices[mudball[attribute]] = mudball.row;
+                        }
+                        if (rules[attribute].attribute === 'col') {
+                            rules[attribute].indices[mudball[attribute]] = mudball.col;
+                        }
+                    }
+                }
+            }
+
+            // Fill in the remaining index when 4 out of 5 indices are known
+            if (Object.keys(rules[attribute].indices).length === 4) {
+                const remainingIndex = [0, 1, 2, 3, 4].find(i => !Object.values(rules[attribute].indices).includes(i));
+                const remainingValue = [colors, shapes, shapeColors][['color', 'shape', 'shapeColor'].indexOf(attribute)].find(val => !(val in rules[attribute].indices));
+                rules[attribute].indices[remainingValue] = remainingIndex;
+            }
+        }
+
+        function determineAndAssignDependentRule() {
+            const { shiftedAttribute } = findShiftedAndDependentAttributes();
+
+            const attributes = ['color', 'shape', 'shapeColor'];
+
+            shiftedCoordinate = rules[shiftedAttribute].attribute;
+            dependentCoordinate = shiftedCoordinate === 'col' ? 'row' : 'col';
+
+            attributes.forEach(attribute => {
+                if (rules[attribute].attribute === dependentCoordinate) {
+                    rules[attribute].dependent = true;
+                } else {
+                    rules[attribute].dependent = false;
+                }
+            });
+        }
+
+        function calculateShiftby() {
+            const { shiftedAttribute, dependentAttribute, independentAttribute } = findShiftedAndDependentAttributes();
+            const shiftCalcMudballs = findShiftCalcMudballs(shiftedAttribute, dependentAttribute, independentAttribute);
+            const mudball1 = shiftCalcMudballs[0];
+            const mudball2 = shiftCalcMudballs[1];
+            const shiftedValue1 = mudball1[rules[shiftedAttribute].attribute];
+            const shiftedValue2 = mudball2[rules[shiftedAttribute].attribute];
+            const dependentValue1 = mudball1[rules[dependentAttribute].attribute];
+            const dependentValue2 = mudball2[rules[dependentAttribute].attribute];
+            const dependentDifference = modFive(dependentValue2 - dependentValue1);
+            const shiftedDifference = modFive(shiftedValue2 - shiftedValue1);
+
+            for (let X = 1; X <= 5; X++) {
+                if (modFive(dependentDifference * X) === shiftedDifference) {
+                    return X;
+                }
+            }
+        }
+
+        function findShiftCalcMudballs(shiftedAttribute, dependentAttribute, independentAttribute) {
+            for (let i = 0; i < placedMudballs.length; i++) {
+                for (let j = i + 1; j < placedMudballs.length; j++) {
+                    const mudball1 = placedMudballs[i];
+                    const mudball2 = placedMudballs[j];
+
+                    if (mudball1[shiftedAttribute] === mudball2[shiftedAttribute]) {
+                        return [mudball1, mudball2];
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        function findShiftedAndDependentAttributes() {
+            let shiftedAttribute = null;
+            let dependentAttribute = null;
+            let independentAttribute = null;
+            ['color', 'shape', 'shapeColor'].forEach(attribute => {
+                if (!rules[attribute].shifted && !rules[attribute].dependent) {
+                    independentAttribute = attribute;
+                } else if (rules[attribute].dependent) {
+                    dependentAttribute = attribute;
+                } else if (rules[attribute].shifted) {
+                    shiftedAttribute = attribute;
+                }
+            });
+            return { shiftedAttribute, dependentAttribute, independentAttribute };
+        }
+
+        function modFive(value) {
+            return ((value % 5) + 5) % 5;
+        }
+
+        function confirmRules(attribute, value, wall, row, col) {
+            if (placedMudballs.length <= 3) {
+                confirmWall = placedMudballs.filter(m => m[attribute] === value && m.wall === wall).length > 1;
+                confirmRow = placedMudballs.filter(m => m[attribute] === value && m.row === row).length > 1;
+                confirmCol = placedMudballs.filter(m => m[attribute] === value && m.col === col).length > 1;
+            } else {
+                confirmWall = placedMudballs.filter(m => m[attribute] === value && m.wall === wall).length > 2;
+                confirmRow = placedMudballs.filter(m => m[attribute] === value && m.row === row).length > 2;
+                confirmCol = placedMudballs.filter(m => m[attribute] === value && m.col === col).length > 2;
+            }
+
+            if (confirmRow && confirmWall && placedMudballs.length === 3) {
+                // Rule conflict
+            } else if (confirmRow) {
+                rulesLearned++;
+                rules[attribute].attribute = 'row';
+                rules[attribute].indices[value] = row;
+                placedMudballs.forEach(mudball => { rules[attribute].indices[mudball[attribute]] = mudball.row; });
+                rules[attribute].shifted = false;
+            } else if (confirmWall) {
+                rulesLearned++;
+                rules[attribute].attribute = 'wall';
+                rules[attribute].indices[value] = wall;
+                placedMudballs.forEach(mudball => { rules[attribute].indices[mudball[attribute]] = mudball.wall; });
+                rules[attribute].shifted = false;
+            } else if (confirmCol) {
+                rulesLearned++;
+                rules[attribute].attribute = 'col';
+                rules[attribute].indices[value] = col;
+                placedMudballs.forEach(mudball => { rules[attribute].indices[mudball[attribute]] = mudball.col; });
+                rules[attribute].shifted = false;
+            }
+        }
+
+        function recordMudballLanding(cell, wall, row, col) {
+            placedMudballs.push({
+                ...currentMudball,
+                wall,
+                row,
+                col
+            });
+            cell.innerHTML = '';
+            cell.appendChild(createMudball(currentMudball.color, currentMudball.shape, currentMudball.shapeColor));
+            updateRules(currentMudball, wall, row, col);
+            currentMudball = null;
+            if (cell.classList.contains('target')) {
+                targetsPlaced--;
+            }
+        }
+
+        function createMudball(color, shape, shapeColor) {
+            const mudball = document.createElement('div');
+            mudball.classList.add('mudball');
+            mudball.style.backgroundColor = color;
+
+            const innerShape = document.createElement('div');
+            innerShape.classList.add('inner-shape');
+            innerShape.innerHTML = getShapeSVG(shape, shapeColor);
+
+            mudball.appendChild(innerShape);
+            return mudball;
+        }
+
+        function drawMudball(mudball) {
+            const mudballContainer = document.getElementById('nextMudball');
+            mudballContainer.innerHTML = '';
+            mudballContainer.appendChild(createMudball(mudball.color, mudball.shape, mudball.shapeColor));
+        }
+
+        function getShapeSVG(shape, color) {
+            switch (shape) {
+                case 'circle':
+                    return `<svg width="100%" height="100%" viewBox="0 0 100 100">
+                                <circle cx="50" cy="50" r="40" fill="${color}" stroke="black" stroke-width="2" />
+                            </svg>`;
+                case 'square':
+                    return `<svg width="100%" height="100%" viewBox="0 0 100 100">
+                                <rect x="20" y="20" width="60" height="60" fill="${color}" stroke="black" stroke-width="2" />
+                            </svg>`;
+                case 'triangle':
+                    return `<svg width="100%" height="100%" viewBox="0 0 100 100">
+                                <polygon points="50,10 90,75 10,75" fill="${color}" stroke="black" stroke-width="2" />
+                            </svg>`;
+                case 'star':
+                    return `<svg width="100%" height="100%" viewBox="0 0 100 100">
+                                <polygon points="50,15 61,35 85,35 67,50 75,75 50,60 25,75 33,50 15,35 39,35" fill="${color}" stroke="black" stroke-width="2" />
+                            </svg>`;
+                case 'diamond':
+                    return `<svg width="100%" height="100%" viewBox="0 0 100 100">
+                                <polygon points="50,15 85,50 50,85 15,50" fill="${color}" stroke="black" stroke-width="2" />
+                            </svg>`;
+                default:
+                    return '';
+            }
+        }
+    </script>
+</body>
+</html>
